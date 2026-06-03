@@ -479,7 +479,6 @@ with st.expander("Cara kerja dan formulasi simulasi", expanded=False):
 
     st.markdown("#### 1. Konsumsi energi listrik tiap alat")
     st.latex(r"E_i = \frac{P_i \times F_i \times N_i \times t_i \times d_i}{1000}")
-
     st.markdown(
         """
         <div class="note-box">
@@ -498,7 +497,6 @@ with st.expander("Cara kerja dan formulasi simulasi", expanded=False):
 
     st.markdown("#### 2. Total konsumsi energi listrik bulanan")
     st.latex(r"E_m = \sum_{i=1}^{n} E_i")
-
     st.markdown(
         """
         <div class="note-box">
@@ -513,7 +511,6 @@ with st.expander("Cara kerja dan formulasi simulasi", expanded=False):
 
     st.markdown("#### 3. Intensitas Konsumsi Energi")
     st.latex(r"IKE = \frac{E_m}{A}")
-
     st.markdown(
         """
         <div class="note-box">
@@ -528,7 +525,6 @@ with st.expander("Cara kerja dan formulasi simulasi", expanded=False):
 
     st.markdown("#### 4. Estimasi biaya listrik")
     st.latex(r"B_m = E_m \times T")
-
     st.markdown(
         """
         <div class="note-box">
@@ -542,24 +538,25 @@ with st.expander("Cara kerja dan formulasi simulasi", expanded=False):
     )
 
     st.markdown("#### 5. Dasar acuan perhitungan")
-
     st.markdown(
         """
         <div class="soft-box">
-            Rumus konsumsi energi listrik tiap alat mengacu pada konsep daya dikalikan waktu penggunaan
-            dan dikonversi dari Wh ke kWh. Acuan perhitungan konsumsi energi peralatan rumah tangga
-            menjelaskan bahwa konsumsi kWh dapat dihitung dari <i>wattage × hours used ÷ 1000</i>.
+            Dasar acuan perhitungan dalam simulasi ini menggunakan konsep energi listrik, yaitu konsumsi energi
+            diperoleh dari perkalian daya alat listrik, jumlah alat, lama penggunaan, dan jumlah hari pemakaian,
+            kemudian dikonversi dari satuan Wh ke kWh. Perhitungan Intensitas Konsumsi Energi (IKE) mengacu pada
+            konsep penggunaan energi terhadap luas area bangunan, sehingga IKE digunakan sebagai indikator untuk
+            membandingkan total konsumsi energi listrik bulanan dengan luas rumah.
             <br><br>
-            Perhitungan IKE pada simulasi ini mengacu pada konsep Intensitas Konsumsi Energi sebagai
-            indikator penggunaan energi terhadap luas area bangunan. Konsep tersebut sejalan dengan
-            Permen ESDM Nomor 3 Tahun 2025 tentang Konservasi Energi oleh Pemerintah dan Pemerintah
-            Daerah. Konteks efisiensi energi bangunan juga didukung oleh Permen PUPR Nomor 21 Tahun 2021
-            tentang Penilaian Kinerja Bangunan Gedung Hijau, serta prinsip manajemen energi pada
-            Permen ESDM Nomor 8 Tahun 2025.
+            Konsep IKE tersebut sejalan dengan Permen ESDM Nomor 3 Tahun 2025 tentang Konservasi Energi oleh
+            Pemerintah dan Pemerintah Daerah, yang menjelaskan IKE sebagai indikator kinerja energi berdasarkan
+            penggunaan energi per luas area bangunan. Konteks efisiensi energi bangunan juga didukung oleh
+            Permen PUPR Nomor 21 Tahun 2021 tentang Penilaian Kinerja Bangunan Gedung Hijau, serta prinsip
+            manajemen energi pada Permen ESDM Nomor 8 Tahun 2025.
             <br><br>
-            Dalam penelitian ini, rumus tersebut digunakan sebagai pendekatan simulasi edukatif rumah tangga.
-            Kategori hemat atau tidak hemat pada simulasi mengikuti arahan validator materi dan tidak
-            dimaksudkan sebagai audit energi profesional.
+            Dalam penelitian ini, perhitungan IKE digunakan sebagai pendekatan simulasi edukatif pada lingkup
+            rumah tangga. Oleh karena itu, kategori hemat atau tidak hemat pada simulasi mengikuti arahan
+            validator materi dan digunakan untuk membantu pengguna memahami tingkat konsumsi listrik rumah tangga,
+            bukan sebagai hasil audit energi profesional.
         </div>
         """,
         unsafe_allow_html=True
