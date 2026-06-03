@@ -469,21 +469,97 @@ st.info(
     "yang masih terbuka di browser."
 )
 
-with st.expander("Cara kerja simulasi ini", expanded=False):
+with st.expander("Cara kerja dan formulasi simulasi", expanded=False):
     st.write(
-        "Simulasi ini menggunakan konsep seperti daftar/keranjang alat. Pengguna memilih alat pertama, "
-        "mengisi jumlah dan jam pemakaian, lalu klik **Tambahkan ke Daftar**. Setelah itu pengguna dapat "
-        "menambahkan alat kedua, ketiga, dan seterusnya. Kategori hemat/tidak hemat dihitung dari total "
-        "konsumsi seluruh alat yang sudah masuk ke daftar, bukan dari satu alat saja."
+        "Simulasi ini menggunakan sistem daftar alat. Pengguna dapat menambahkan beberapa alat listrik "
+        "yang digunakan di rumah, kemudian sistem menjumlahkan konsumsi seluruh alat tersebut. "
+        "Hasil akhir berupa total konsumsi energi, estimasi biaya, nilai IKE, kategori hemat atau tidak hemat, "
+        "serta saran penghematan."
     )
-    st.latex(r"kWh/bulan = \frac{Watt \times Faktor\ Aktif \times Jumlah \times Jam/Hari \times Hari/Bulan}{1000}")
-    st.latex(r"IKE = \frac{Total\ kWh/bulan}{Luas\ Rumah\ (m^2)}")
+
+    st.markdown("#### 1. Konsumsi energi listrik tiap alat")
+    st.latex(r"E_i = \frac{P_i \times F_i \times N_i \times t_i \times d_i}{1000}")
+
     st.markdown(
         """
         <div class="note-box">
-            <b>Catatan validasi:</b> database alat memuat watt minimum, watt umum, watt maksimum, faktor aktif, 
-            dan keterangan simulasi. Untuk pengguna umum, aplikasi memakai watt umum dan faktor aktif bawaan. 
-            Jika pengguna mengetahui watt dari label alat, nilai watt dapat disesuaikan melalui mode custom.
+            <b>Keterangan:</b><br>
+            <b>E<sub>i</sub></b> = energi listrik alat ke-i per bulan (kWh/bulan)<br>
+            <b>P<sub>i</sub></b> = daya alat listrik ke-i (Watt)<br>
+            <b>F<sub>i</sub></b> = faktor aktif alat<br>
+            <b>N<sub>i</sub></b> = jumlah unit alat<br>
+            <b>t<sub>i</sub></b> = lama penggunaan alat per hari (jam/hari)<br>
+            <b>d<sub>i</sub></b> = jumlah hari penggunaan dalam satu bulan (hari/bulan)<br>
+            <b>1000</b> = faktor konversi dari Wh ke kWh
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    st.markdown("#### 2. Total konsumsi energi listrik bulanan")
+    st.latex(r"E_m = \sum_{i=1}^{n} E_i")
+
+    st.markdown(
+        """
+        <div class="note-box">
+            <b>Keterangan:</b><br>
+            <b>E<sub>m</sub></b> = total energi listrik per bulan (kWh/bulan)<br>
+            <b>E<sub>i</sub></b> = energi listrik alat ke-i per bulan (kWh/bulan)<br>
+            <b>n</b> = jumlah alat listrik yang dimasukkan pengguna
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    st.markdown("#### 3. Intensitas Konsumsi Energi")
+    st.latex(r"IKE = \frac{E_m}{A}")
+
+    st.markdown(
+        """
+        <div class="note-box">
+            <b>Keterangan:</b><br>
+            <b>IKE</b> = Intensitas Konsumsi Energi (kWh/m²/bulan)<br>
+            <b>E<sub>m</sub></b> = total energi listrik per bulan (kWh/bulan)<br>
+            <b>A</b> = luas rumah atau ruangan (m²)
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    st.markdown("#### 4. Estimasi biaya listrik")
+    st.latex(r"B_m = E_m \times T")
+
+    st.markdown(
+        """
+        <div class="note-box">
+            <b>Keterangan:</b><br>
+            <b>B<sub>m</sub></b> = estimasi biaya listrik per bulan (Rp/bulan)<br>
+            <b>E<sub>m</sub></b> = total energi listrik per bulan (kWh/bulan)<br>
+            <b>T</b> = tarif listrik per kWh (Rp/kWh)
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    st.markdown("#### 5. Dasar acuan perhitungan")
+
+    st.markdown(
+        """
+        <div class="soft-box">
+            Rumus konsumsi energi listrik tiap alat mengacu pada konsep daya dikalikan waktu penggunaan
+            dan dikonversi dari Wh ke kWh. Acuan perhitungan konsumsi energi peralatan rumah tangga
+            menjelaskan bahwa konsumsi kWh dapat dihitung dari <i>wattage × hours used ÷ 1000</i>.
+            <br><br>
+            Perhitungan IKE pada simulasi ini mengacu pada konsep Intensitas Konsumsi Energi sebagai
+            indikator penggunaan energi terhadap luas area bangunan. Konsep tersebut sejalan dengan
+            Permen ESDM Nomor 3 Tahun 2025 tentang Konservasi Energi oleh Pemerintah dan Pemerintah
+            Daerah. Konteks efisiensi energi bangunan juga didukung oleh Permen PUPR Nomor 21 Tahun 2021
+            tentang Penilaian Kinerja Bangunan Gedung Hijau, serta prinsip manajemen energi pada
+            Permen ESDM Nomor 8 Tahun 2025.
+            <br><br>
+            Dalam penelitian ini, rumus tersebut digunakan sebagai pendekatan simulasi edukatif rumah tangga.
+            Kategori hemat atau tidak hemat pada simulasi mengikuti arahan validator materi dan tidak
+            dimaksudkan sebagai audit energi profesional.
         </div>
         """,
         unsafe_allow_html=True
