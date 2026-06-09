@@ -213,37 +213,46 @@ st.markdown("""
         border: none;
     }
 
-    .readonly-watt-label {
-        font-size: 14px;
-        color: #14251A;
-        margin-bottom: 0.35rem;
+    /* Samakan tampilan number_input estimasi dengan mode custom */
+    div[data-testid="stNumberInput"]:has(input:disabled) {
+        opacity: 1 !important;
     }
 
-    .readonly-watt-box {
-        background: #F3F5F7;
-        border: 1px solid #D7DCE2;
-        border-radius: 0.5rem;
-        min-height: 42px;
-        padding: 0.62rem 0.75rem;
-        color: #111111;
-        font-size: 1rem;
-        line-height: 1.2;
-        display: flex;
-        align-items: center;
-        box-sizing: border-box;
+    div[data-testid="stNumberInput"]:has(input:disabled) > div,
+    div[data-testid="stNumberInput"]:has(input:disabled) [data-baseweb="input"],
+    div[data-testid="stNumberInput"]:has(input:disabled) [data-baseweb="base-input"] {
+        opacity: 1 !important;
+        background-color: #F1F3F6 !important;
     }
 
-    div[data-testid="stDataFrame"] {
-        border-radius: 16px;
-        overflow: hidden;
+    div[data-testid="stNumberInput"] input:disabled,
+    div[data-testid="stNumberInput"] input[disabled],
+    div[data-testid="stNumberInput"] input[aria-disabled="true"] {
+        color: #000000 !important;
+        -webkit-text-fill-color: #000000 !important;
+        caret-color: transparent !important;
+        opacity: 1 !important;
+        font-weight: 400 !important;
+        background-color: #F1F3F6 !important;
+        cursor: default !important;
     }
 
-    div[data-testid="stExpander"] {
-        background: #FFFFFF;
-        border: 1px solid #D7E3D6;
-        border-radius: 16px;
-        box-shadow: 0 8px 18px rgba(18, 53, 31, 0.05);
+    /* Label input estimasi tetap hitam dan tidak pudar */
+    div[data-testid="stNumberInput"]:has(input:disabled) label,
+    div[data-testid="stNumberInput"]:has(input:disabled) label p,
+    div[data-testid="stNumberInput"]:has(input:disabled) [data-testid="stWidgetLabel"],
+    div[data-testid="stNumberInput"]:has(input:disabled) [data-testid="stWidgetLabel"] p {
+        color: #000000 !important;
+        -webkit-text-fill-color: #000000 !important;
+        opacity: 1 !important;
+        font-weight: 400 !important;
     }
+
+    /* Hilangkan tombol minus dan plus hanya pada input watt estimasi */
+    div[data-testid="stNumberInput"]:has(input:disabled) button {
+        display: none !important;
+    }
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -704,16 +713,18 @@ with tab1:
                 min_value=1.0,
                 max_value=10000.0,
                 value=float(watt_default),
-                step=1.0
+                step=1.0,
+                help="Masukkan daya aktual sesuai label atau nameplate alat."
             )
         else:
-            watt_custom = float(watt_default)
-            st.markdown(
-                f"""
-                <div class="readonly-watt-label">Daya watt yang dipakai</div>
-                <div class="readonly-watt-box">{watt_default:,.2f}</div>
-                """,
-                unsafe_allow_html=True
+            watt_custom = st.number_input(
+                "Daya watt yang dipakai",
+                min_value=1.0,
+                max_value=10000.0,
+                value=float(watt_default),
+                step=1.0,
+                disabled=True,
+                key=f"watt_estimasi_{row.name}_{mode_watt}"
             )
     with c5:
         jumlah = st.number_input("Jumlah unit", min_value=1, max_value=100, value=1, step=1)
