@@ -213,6 +213,26 @@ st.markdown("""
         border: none;
     }
 
+    .readonly-watt-label {
+        font-size: 14px;
+        color: #14251A;
+        margin-bottom: 0.35rem;
+    }
+
+    .readonly-watt-box {
+        background: #F3F5F7;
+        border: 1px solid #D7DCE2;
+        border-radius: 0.5rem;
+        min-height: 42px;
+        padding: 0.62rem 0.75rem;
+        color: #111111;
+        font-size: 1rem;
+        line-height: 1.2;
+        display: flex;
+        align-items: center;
+        box-sizing: border-box;
+    }
+
     div[data-testid="stDataFrame"] {
         border-radius: 16px;
         overflow: hidden;
@@ -260,9 +280,9 @@ def safe_float(x, default=0.0):
         return default
 
 def pilih_watt(row, mode, watt_custom):
-    if mode == "Hemat / watt minimum":
+    if mode == "Estimasi daya rendah / watt minimum":
         return safe_float(row["Watt Min"], safe_float(row["Watt Umum"], 0))
-    if mode == "Terbesar / watt maksimum":
+    if mode == "Estimasi daya tinggi / watt maksimum":
         return safe_float(row["Watt Maks"], safe_float(row["Watt Umum"], 0))
     if mode == "Custom sesuai label alat":
         return safe_float(watt_custom, safe_float(row["Watt Umum"], 0))
@@ -668,18 +688,33 @@ with tab1:
     with c3:
         mode_watt = st.selectbox(
             "Mode watt",
-            ["Umum / rekomendasi", "Hemat / watt minimum", "Terbesar / watt maksimum", "Custom sesuai label alat"]
+            [
+                "Estimasi daya umum / rekomendasi",
+                "Estimasi daya rendah / watt minimum",
+                "Estimasi daya tinggi / watt maksimum",
+                "Custom sesuai label alat",
+            ]
         )
     with c4:
         watt_default = pilih_watt(row, mode_watt, row["Watt Umum"])
-        watt_custom = st.number_input(
-            "Daya watt yang dipakai",
-            min_value=1.0,
-            max_value=10000.0,
-            value=float(watt_default),
-            step=1.0,
-            disabled=(mode_watt != "Custom sesuai label alat")
-        )
+
+        if mode_watt == "Custom sesuai label alat":
+            watt_custom = st.number_input(
+                "Daya watt yang dipakai",
+                min_value=1.0,
+                max_value=10000.0,
+                value=float(watt_default),
+                step=1.0
+            )
+        else:
+            watt_custom = float(watt_default)
+            st.markdown(
+                f"""
+                <div class="readonly-watt-label">Daya watt yang dipakai</div>
+                <div class="readonly-watt-box">{watt_default:,.2f}</div>
+                """,
+                unsafe_allow_html=True
+            )
     with c5:
         jumlah = st.number_input("Jumlah unit", min_value=1, max_value=100, value=1, step=1)
     with c6:
@@ -698,7 +733,7 @@ with tab1:
             <b>Informasi alat:</b><br>
             Nama alat: <b>{row['Nama Alat']}</b><br>
             Kapasitas/satuan: <b>{row['Kapasitas/Satuan']}</b><br>
-            Watt minimum–umum–maksimum: <b>{row['Watt Min']} W – {row['Watt Umum']} W – {row['Watt Maks']} W</b><br>
+            Estimasi daya rendah–umum–tinggi: <b>{row['Watt Min']} W – {row['Watt Umum']} W – {row['Watt Maks']} W</b><br>
             Faktor aktif bawaan: <b>{faktor_aktif}</b><br>
             Keterangan: {row['Keterangan Untuk Simulasi']}<br>
             Pratinjau konsumsi jika ditambahkan: <b>{kwh_preview:.2f} kWh/bulan</b>
@@ -1041,6 +1076,6 @@ st.markdown('</div>', unsafe_allow_html=True)
 
 st.caption(
     "Catatan: Daya alat pada database merupakan estimasi untuk simulasi edukatif. "
-    "Pengguna dapat memakai mode custom jika mengetahui watt sebenarnya dari label alat. "
+    "Pengguna dapat memakai mode custom jika mengetahui watt aktual dari label alat. "
     "Jika alat tidak tersedia pada database, gunakan fitur Input alat manual."
 )
