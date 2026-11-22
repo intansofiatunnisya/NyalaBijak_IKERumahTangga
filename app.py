@@ -274,6 +274,13 @@ df_alat, df_tarif = load_data()
 if "alat_terpilih" not in st.session_state:
     st.session_state.alat_terpilih = []
 
+# Kondisi awal hanya disimpan ketika hasil simulasi sudah masuk kategori tidak hemat.
+if "kondisi_awal" not in st.session_state:
+    st.session_state.kondisi_awal = None
+
+if "hasil_perbandingan" not in st.session_state:
+    st.session_state.hasil_perbandingan = None
+
 # =========================================================
 # HELPER
 # =========================================================
@@ -316,6 +323,7 @@ def kategori_visual(ike):
 
 def tambah_alat(item):
     st.session_state.alat_terpilih.append(item)
+    st.session_state.hasil_perbandingan = None
 
 def get_selected_df():
     if not st.session_state.alat_terpilih:
@@ -570,22 +578,26 @@ with st.expander("Cara kerja dan formulasi simulasi", expanded=False):
     st.markdown(
         """
         <div class="soft-box">
-            Dasar acuan perhitungan dalam simulasi ini menggunakan konsep energi listrik, yaitu konsumsi energi
-            diperoleh dari perkalian daya alat listrik, jumlah alat, lama penggunaan, dan jumlah hari pemakaian,
-            kemudian dikonversi dari satuan Wh ke kWh. Perhitungan Intensitas Konsumsi Energi (IKE) mengacu pada
-            konsep penggunaan energi terhadap luas area bangunan, sehingga IKE digunakan sebagai indikator untuk
-            membandingkan total konsumsi energi listrik bulanan dengan luas rumah.
+            Dasar perhitungan dalam simulasi ini menggunakan konsep daya dan konsumsi energi listrik.
+            Total daya nominal diperoleh dari penjumlahan daya setiap peralatan berdasarkan jumlah unitnya.
+            Konsumsi energi listrik dihitung berdasarkan daya, jumlah peralatan, faktor aktif, lama penggunaan
+            harian, dan jumlah hari pemakaian, kemudian dikonversi dari Wh menjadi kWh. Perhitungan
+            Intensitas Konsumsi Energi (IKE) dilakukan dengan membandingkan konsumsi energi listrik bulanan
+            terhadap luas rumah, sedangkan estimasi biaya dihitung berdasarkan konsumsi energi dan tarif
+            listrik yang digunakan sesuai golongan pelanggan.
             <br><br>
-            Konsep IKE tersebut sejalan dengan Permen ESDM Nomor 3 Tahun 2025 tentang Konservasi Energi oleh
-            Pemerintah dan Pemerintah Daerah, yang menjelaskan IKE sebagai indikator kinerja energi berdasarkan
-            penggunaan energi per luas area bangunan. Konteks efisiensi energi bangunan juga didukung oleh
-            Permen PUPR Nomor 21 Tahun 2021 tentang Penilaian Kinerja Bangunan Gedung Hijau, serta prinsip
-            manajemen energi pada Permen ESDM Nomor 8 Tahun 2025.
+            Konsep IKE sejalan dengan Permen ESDM Nomor 3 Tahun 2025 tentang Konservasi Energi oleh Pemerintah
+            dan Pemerintah Daerah. Prinsip efisiensi energi bangunan didukung oleh Permen PUPR Nomor 21
+            Tahun 2021 tentang Penilaian Kinerja Bangunan Gedung Hijau, sedangkan prinsip pengelolaan energi
+            sejalan dengan Permen ESDM Nomor 8 Tahun 2025 tentang Manajemen Energi. Adapun penggolongan tarif
+            listrik mengacu pada Permen ESDM Nomor 7 Tahun 2024 tentang Tarif Tenaga Listrik yang Disediakan
+            oleh PT PLN (Persero).
             <br><br>
-            Dalam penelitian ini, perhitungan IKE digunakan sebagai pendekatan simulasi edukatif pada lingkup
-            rumah tangga. Oleh karena itu, kategori hemat atau tidak hemat pada simulasi mengikuti arahan
-            validator materi dan digunakan untuk membantu pengguna memahami tingkat konsumsi listrik rumah tangga,
-            bukan sebagai hasil audit energi profesional.
+            Dalam penelitian ini, IKE digunakan sebagai pendekatan simulasi edukatif pada lingkup rumah
+            tangga. Kategori hemat atau tidak hemat ditentukan berdasarkan kriteria penelitian sesuai
+            masukan validator materi, bukan berdasarkan klasifikasi resmi dalam Permen ESDM Nomor 3 Tahun
+            2025. Hasil simulasi bertujuan membantu pengguna memahami konsumsi energi dan estimasi biaya
+            listrik, bukan sebagai hasil audit energi profesional maupun tagihan resmi PLN.
         </div>
         """,
         unsafe_allow_html=True
@@ -613,13 +625,43 @@ for opt in tarif_options:
 if default_label is None and tarif_options:
     default_label = tarif_options[0]
 
+data_rumah_dikunci = st.session_state.kondisi_awal is not None
+
 col_home1, col_home2, col_home3 = st.columns([1, 1.35, 1])
 with col_home1:
-    luas_rumah = st.number_input("Luas rumah/ruangan (m²)", min_value=1.0, max_value=1000.0, value=36.0, step=1.0)
+    luas_rumah = st.number_input(
+        "Luas rumah/ruangan (m²)",
+        min_value=1.0,
+        max_value=1000.0,
+        value=36.0,
+        step=1.0,
+        disabled=data_rumah_dikunci,
+        help="Luas rumah dikunci setelah kondisi awal disimpan agar perbandingan IKE menggunakan dasar yang sama."
+    )
 with col_home2:
-    tarif_label = st.selectbox("Pilih golongan tarif listrik", tarif_options, index=tarif_options.index(default_label))
+    tarif_label = st.selectbox(
+        "Pilih golongan tarif listrik",
+        tarif_options,
+        index=tarif_options.index(default_label),
+        disabled=data_rumah_dikunci,
+        help="Golongan tarif dikunci setelah kondisi awal disimpan agar perbandingan biaya tetap setara."
+    )
 with col_home3:
-    tarif_manual = st.number_input("Tarif yang dipakai (Rp/kWh)", min_value=0.0, max_value=10000.0, value=tarif_map[tarif_label], step=50.0)
+    tarif_manual = st.number_input(
+        "Tarif yang dipakai (Rp/kWh)",
+        min_value=0.0,
+        max_value=10000.0,
+        value=tarif_map[tarif_label],
+        step=50.0,
+        disabled=data_rumah_dikunci,
+        help="Tarif dikunci setelah kondisi awal disimpan agar perbandingan biaya menggunakan tarif yang sama."
+    )
+
+if data_rumah_dikunci:
+    st.caption(
+        "Luas rumah dan tarif dikunci selama skenario perbandingan berlangsung. "
+        "Hapus kondisi awal jika ingin mengubah data rumah."
+    )
 
 st.markdown("""
 <div class="info-box">
@@ -848,14 +890,89 @@ st.markdown('<div class="section-caption">Kategori hemat/tidak hemat akan dihitu
 if df_selected.empty:
     st.warning("Belum ada alat yang ditambahkan. Tambahkan beberapa alat rumah tangga terlebih dahulu.")
 else:
-    st.dataframe(
-        df_selected[[
-            "Kelompok", "Nama Alat", "Kapasitas/Satuan", "Watt Dipakai", "Faktor Aktif",
-            "Jumlah", "Jam/Hari", "Hari/Bulan", "Konsumsi (kWh/Bulan)"
-        ]],
-        use_container_width=True,
-        hide_index=True
+    st.caption(
+        "Nilai watt, jumlah unit, jam penggunaan, dan hari penggunaan dapat disesuaikan langsung pada tabel. "
+        "Tekan “Terapkan Perubahan Daftar” agar konsumsi setiap alat dihitung ulang."
     )
+
+    kolom_editor = [
+        "Kelompok", "Nama Alat", "Kapasitas/Satuan", "Watt Dipakai", "Faktor Aktif",
+        "Jumlah", "Jam/Hari", "Hari/Bulan", "Konsumsi (kWh/Bulan)"
+    ]
+
+    df_editor = st.data_editor(
+        df_selected[kolom_editor],
+        use_container_width=True,
+        hide_index=True,
+        disabled=[
+            "Kelompok", "Nama Alat", "Kapasitas/Satuan",
+            "Faktor Aktif", "Konsumsi (kWh/Bulan)"
+        ],
+        column_config={
+            "Watt Dipakai": st.column_config.NumberColumn(
+                "Watt Dipakai",
+                min_value=1.0,
+                max_value=10000.0,
+                step=1.0,
+                format="%.2f"
+            ),
+            "Jumlah": st.column_config.NumberColumn(
+                "Jumlah",
+                min_value=1,
+                max_value=100,
+                step=1
+            ),
+            "Jam/Hari": st.column_config.NumberColumn(
+                "Jam/Hari",
+                min_value=0.0,
+                max_value=24.0,
+                step=0.5,
+                format="%.1f"
+            ),
+            "Hari/Bulan": st.column_config.NumberColumn(
+                "Hari/Bulan",
+                min_value=1,
+                max_value=31,
+                step=1
+            ),
+            "Konsumsi (kWh/Bulan)": st.column_config.NumberColumn(
+                "Konsumsi (kWh/Bulan)",
+                format="%.2f"
+            ),
+        },
+        key="editor_daftar_alat"
+    )
+
+    if st.button("Terapkan Perubahan Daftar", use_container_width=True, type="primary"):
+        daftar_baru = []
+        for i, edited_row in df_editor.iterrows():
+            item_asli = dict(st.session_state.alat_terpilih[i])
+
+            watt_baru = max(1.0, safe_float(edited_row["Watt Dipakai"], 1.0))
+            jumlah_baru = max(1, int(safe_float(edited_row["Jumlah"], 1)))
+            jam_baru = min(24.0, max(0.0, safe_float(edited_row["Jam/Hari"], 0.0)))
+            hari_baru = min(31, max(1, int(safe_float(edited_row["Hari/Bulan"], 1))))
+            faktor_baru = safe_float(item_asli.get("Faktor Aktif", 1.0), 1.0)
+
+            item_asli["Watt Dipakai"] = round(watt_baru, 2)
+            item_asli["Jumlah"] = jumlah_baru
+            item_asli["Jam/Hari"] = jam_baru
+            item_asli["Hari/Bulan"] = hari_baru
+            item_asli["Konsumsi (kWh/Bulan)"] = round(
+                hitung_kwh(
+                    watt_baru,
+                    faktor_baru,
+                    jumlah_baru,
+                    jam_baru,
+                    hari_baru
+                ),
+                2
+            )
+            daftar_baru.append(item_asli)
+
+        st.session_state.alat_terpilih = daftar_baru
+        st.session_state.hasil_perbandingan = None
+        st.rerun()
 
     d1, d2 = st.columns([2, 1])
     with d1:
@@ -869,10 +986,14 @@ else:
         st.write("")
         if st.button("Hapus alat", use_container_width=True):
             st.session_state.alat_terpilih.pop(idx)
+            st.session_state.hasil_perbandingan = None
             st.rerun()
 
     if st.button("Reset semua alat", use_container_width=True):
         st.session_state.alat_terpilih = []
+        st.session_state.kondisi_awal = None
+        st.session_state.hasil_perbandingan = None
+        st.session_state.pop("editor_daftar_alat", None)
         st.rerun()
 
 st.markdown('</div>', unsafe_allow_html=True)
@@ -934,10 +1055,187 @@ with m4:
 st.markdown('</div>', unsafe_allow_html=True)
 
 # =========================================================
+# SKENARIO PERBANDINGAN PENGHEMATAN
+# =========================================================
+st.markdown('<div class="section">', unsafe_allow_html=True)
+st.markdown('<div class="section-title">5. Skenario Perbandingan Penghematan</div>', unsafe_allow_html=True)
+
+if df_selected.empty:
+    st.markdown(
+        '<div class="section-caption">Fitur perbandingan akan tersedia setelah alat ditambahkan dan hasil simulasi mencapai kategori tidak hemat.</div>',
+        unsafe_allow_html=True
+    )
+
+elif st.session_state.kondisi_awal is None:
+    if ike < 10:
+        st.markdown(
+            '<div class="section-caption">Simulasi masih berada pada kategori hemat. '
+            'Anda tetap dapat menambahkan, menghapus, atau menyesuaikan alat seperti biasa. '
+            'Fitur perbandingan baru akan muncul apabila nilai IKE mencapai kategori tidak hemat.</div>',
+            unsafe_allow_html=True
+        )
+        st.markdown(
+            f'<div class="green-box">Nilai IKE saat ini {ike:.2f} kWh/m²/bulan dan masih termasuk kategori hemat.</div>',
+            unsafe_allow_html=True
+        )
+    else:
+        st.markdown(
+            '<div class="section-caption">Hasil simulasi sudah masuk kategori tidak hemat. '
+            'Simpan keadaan ini sebagai kondisi awal, lalu lakukan perubahan pada daftar alat '
+            'untuk melihat dampak penghematan.</div>',
+            unsafe_allow_html=True
+        )
+        st.markdown(
+            f'<div class="red-box">Kondisi saat ini: {total_kwh:.2f} kWh/bulan, '
+            f'IKE {ike:.2f} kWh/m²/bulan, kategori {cat}.</div>',
+            unsafe_allow_html=True
+        )
+
+        if st.button(
+            "Simpan Kondisi Tidak Hemat sebagai Kondisi Awal",
+            use_container_width=True,
+            type="primary"
+        ):
+            st.session_state.kondisi_awal = {
+                "daftar_alat": df_selected.copy(),
+                "luas_rumah": float(luas_rumah),
+                "tarif": float(tarif_manual),
+                "total_kwh": float(total_kwh),
+                "total_biaya": float(total_biaya),
+                "ike": float(ike),
+                "kategori": cat,
+            }
+            st.session_state.hasil_perbandingan = None
+            st.rerun()
+
+else:
+    awal = st.session_state.kondisi_awal
+
+    st.markdown(
+        '<div class="section-caption">Kondisi awal sudah disimpan. '
+        'Anda tetap dapat menambah alat baru, menghapus alat, mengubah jumlah unit, jam penggunaan, '
+        'hari pemakaian, atau memilih daya yang berbeda. Seluruh perubahan tersebut akan dianggap '
+        'sebagai kondisi terbaru dan dibandingkan dengan kondisi awal.</div>',
+        unsafe_allow_html=True
+    )
+
+    st.markdown(
+        '<div class="green-box"><b>Arahan skenario:</b> daftar alat tidak dikunci. '
+        'Pengguna tetap dapat menambah alat untuk menguji perubahan kondisi rumah. '
+        'Untuk mencoba penghematan, pengguna dapat mengurangi watt, jumlah unit, jam penggunaan, '
+        'hari pemakaian, atau menghapus alat yang tidak diperlukan. Penambahan alat dapat menyebabkan '
+        'konsumsi dan nilai IKE meningkat, dan hasil tersebut tetap akan ditampilkan secara objektif.</div>',
+        unsafe_allow_html=True
+    )
+
+    a1, a2, a3, a4 = st.columns(4)
+    with a1:
+        st.metric("Konsumsi awal", f"{awal['total_kwh']:.2f} kWh")
+    with a2:
+        st.metric("Biaya awal", rupiah(awal["total_biaya"]))
+    with a3:
+        st.metric("IKE awal", f"{awal['ike']:.2f}")
+    with a4:
+        st.metric("Kategori awal", awal["kategori"])
+
+    tombol_bandingkan, tombol_batal = st.columns([2, 1])
+
+    with tombol_bandingkan:
+        if st.button(
+            "Bandingkan Kondisi Saat Ini dengan Kondisi Awal",
+            use_container_width=True,
+            type="primary"
+        ):
+            selisih_kwh = float(awal["total_kwh"] - total_kwh)
+            selisih_biaya = float(awal["total_biaya"] - total_biaya)
+            selisih_ike = float(awal["ike"] - ike)
+            persen_hemat = (
+                (selisih_kwh / awal["total_kwh"]) * 100
+                if awal["total_kwh"] > 0 else 0.0
+            )
+
+            st.session_state.hasil_perbandingan = {
+                "kwh_sekarang": float(total_kwh),
+                "biaya_sekarang": float(total_biaya),
+                "ike_sekarang": float(ike),
+                "kategori_sekarang": cat,
+                "selisih_kwh": selisih_kwh,
+                "selisih_biaya": selisih_biaya,
+                "selisih_ike": selisih_ike,
+                "persen_hemat": float(persen_hemat),
+            }
+
+    with tombol_batal:
+        if st.button("Hapus Kondisi Awal", use_container_width=True):
+            st.session_state.kondisi_awal = None
+            st.session_state.hasil_perbandingan = None
+            st.session_state.pop("editor_daftar_alat", None)
+            st.rerun()
+
+    hasil = st.session_state.hasil_perbandingan
+    if hasil is not None:
+        st.markdown("#### Hasil Perbandingan")
+
+        perbandingan_df = pd.DataFrame({
+            "Indikator": ["Konsumsi listrik", "Estimasi biaya", "Nilai IKE", "Kategori"],
+            "Kondisi awal": [
+                f"{awal['total_kwh']:.2f} kWh/bulan",
+                f"{rupiah(awal['total_biaya'])}/bulan",
+                f"{awal['ike']:.2f} kWh/m²/bulan",
+                awal["kategori"],
+            ],
+            "Kondisi saat ini": [
+                f"{hasil['kwh_sekarang']:.2f} kWh/bulan",
+                f"{rupiah(hasil['biaya_sekarang'])}/bulan",
+                f"{hasil['ike_sekarang']:.2f} kWh/m²/bulan",
+                hasil["kategori_sekarang"],
+            ],
+        })
+        st.dataframe(perbandingan_df, use_container_width=True, hide_index=True)
+
+        if hasil["selisih_kwh"] > 0.005:
+            st.markdown(
+                f'<div class="green-box">Perubahan yang dilakukan menurunkan konsumsi sebesar '
+                f'<b>{hasil["selisih_kwh"]:.2f} kWh/bulan</b> '
+                f'atau <b>{hasil["persen_hemat"]:.2f}%</b>. '
+                f'Perkiraan biaya berkurang sebesar <b>{rupiah(hasil["selisih_biaya"])}/bulan</b>. '
+                f'Nilai IKE turun dari {awal["ike"]:.2f} menjadi {hasil["ike_sekarang"]:.2f}.</div>',
+                unsafe_allow_html=True
+            )
+
+            if hasil["kategori_sekarang"] == "TIDAK HEMAT":
+                st.info(
+                    "Konsumsi sudah menurun, tetapi hasil saat ini masih termasuk kategori tidak hemat. "
+                    "Silakan lakukan penyesuaian kembali lalu tekan tombol bandingkan."
+                )
+            else:
+                st.success(
+                    "Hasil kondisi saat ini sudah berubah menjadi kategori hemat. "
+                    "Pengguna tetap dapat mencoba perubahan lain jika ingin melihat skenario yang berbeda."
+                )
+
+        elif hasil["selisih_kwh"] < -0.005:
+            kenaikan_kwh = abs(hasil["selisih_kwh"])
+            persen_naik = abs(hasil["persen_hemat"])
+            st.markdown(
+                f'<div class="red-box">Kondisi saat ini justru meningkat sebesar '
+                f'<b>{kenaikan_kwh:.2f} kWh/bulan</b> atau <b>{persen_naik:.2f}%</b> '
+                f'dibandingkan kondisi awal. Periksa kembali jumlah alat, daya, jam, atau hari penggunaannya.</div>',
+                unsafe_allow_html=True
+            )
+        else:
+            st.info(
+                "Belum terdapat perubahan konsumsi dibandingkan kondisi awal. "
+                "Ubah salah satu data penggunaan alat, lalu lakukan perbandingan kembali."
+            )
+
+st.markdown('</div>', unsafe_allow_html=True)
+
+# =========================================================
 # VISUALISASI
 # =========================================================
 st.markdown('<div class="section">', unsafe_allow_html=True)
-st.markdown('<div class="section-title">5. Visualisasi IKE dan Alat Paling Boros</div>', unsafe_allow_html=True)
+st.markdown('<div class="section-title">6. Visualisasi IKE dan Alat Paling Boros</div>', unsafe_allow_html=True)
 st.markdown('<div class="section-caption">Gauge menunjukkan posisi IKE, sedangkan grafik batang menunjukkan alat yang paling besar kontribusinya.</div>', unsafe_allow_html=True)
 
 g1, g2 = st.columns([1, 1])
@@ -1008,7 +1306,7 @@ st.markdown('</div>', unsafe_allow_html=True)
 # SARAN EDUKATIF
 # =========================================================
 st.markdown('<div class="section">', unsafe_allow_html=True)
-st.markdown('<div class="section-title">6. Saran Penghematan</div>', unsafe_allow_html=True)
+st.markdown('<div class="section-title">7. Saran Penghematan</div>', unsafe_allow_html=True)
 st.markdown('<div class="section-caption">Saran dibuat dari daftar alat yang dimasukkan dan alat dengan konsumsi terbesar.</div>', unsafe_allow_html=True)
 
 for s in build_suggestions(df_selected, ike):
@@ -1020,7 +1318,7 @@ st.markdown('</div>', unsafe_allow_html=True)
 # UNDUH
 # =========================================================
 st.markdown('<div class="section">', unsafe_allow_html=True)
-st.markdown('<div class="section-title">7. Unduh Hasil Simulasi</div>', unsafe_allow_html=True)
+st.markdown('<div class="section-title">8. Unduh Hasil Simulasi</div>', unsafe_allow_html=True)
 st.markdown('<div class="section-caption">Unduh hasil simulasi dalam format PDF sebagai dokumentasi.</div>', unsafe_allow_html=True)
 
 summary = [
