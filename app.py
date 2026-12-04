@@ -12,6 +12,7 @@ from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
 )
 from io import BytesIO
+from uuid import uuid4
 
 st.set_page_config(
     page_title="NyalaBijak Simulasi IKE Rumah Tangga",
@@ -304,8 +305,142 @@ def pilih_watt(row, mode, watt_custom):
         return safe_float(watt_custom, safe_float(row["Watt Umum"], 0))
     return safe_float(row["Watt Umum"], 0)
 
+def normalisasi_jam_per_unit(jam, jumlah):
+    """Selalu hasilkan satu durasi (0-24 jam) untuk setiap unit alat.
+
+    Mendukung data lama berupa satu angka rata-rata dan data baru berupa list.
+    Unit tambahan mengikuti jam unit terakhir sampai pengguna mengubahnya.
+    """
+    jumlah = max(1, int(jumlah))
+    sumber = list(jam) if isinstance(jam, (list, tuple)) else [jam]
+    if not sumber:
+        sumber = [0.0]
+    sumber = [min(24.0, max(0.0, safe_float(v, 0.0))) for v in sumber]
+    return [sumber[i] if i < len(sumber) else sumber[-1] for i in range(jumlah)]
+
+
 def hitung_kwh(watt, faktor_aktif, jumlah, jam, hari):
-    return (float(watt) * float(faktor_aktif) * float(jumlah) * float(jam) * float(hari)) / 1000
+    """Jumlahkan jam tiap unit; unit yang berbeda boleh memiliki durasi berbeda."""
+    jam_per_unit = normalisasi_jam_per_unit(jam, jumlah)
+    return (float(watt) * float(faktor_aktif) * sum(jam_per_unit) * float(hari)) / 1000
+
+
+
+def identifikasi_kelompok_prioritas_ike(df, luas_rumah, batas_ike=10.0):
+    """Pilih kelompok alat prioritas dari kontribusi kWh bulanan, bukan urutan input.
+
+    Jika IKE keseluruhan masih hemat, tidak ada kelompok merah.
+    Jika IKE sudah tidak hemat, urutkan kelompok berdasarkan konsumsi
+    paling tinggi dan tandai kelompok-kelompok utama sampai jumlah
+    konsumsinya mencapai ambang 10 x luas rumah (dalam kWh/bulan).
+
+    Warna ini hanya bantuan edukatif untuk mengidentifikasi prioritas
+    evaluasi penggunaan energi; bukan klasifikasi resmi hemat/tidak hemat
+    untuk alat secara individual.
+
+    Nilai diambil dari kolom konsumsi yang sama dengan perhitungan IKE
+    total agar hasil grafik konsisten dengan ringkasan simulasi.
+    """
+    if df.empty or safe_float(luas_rumah, 0) <= 0:
+        return set()
+
+    daftar = [
+        (nomor, max(0.0, safe_float(row["Konsumsi (kWh/Bulan)"], 0.0)))
+        for nomor, (_, row) in enumerate(df.iterrows(), start=1)
+    ]
+    ambang_kwh = float(batas_ike) * float(luas_rumah)
+    total_kwh = sum(nilai for _, nilai in daftar)
+    if total_kwh < ambang_kwh:
+        return set()
+
+    # Terbesar lebih dulu. Nomor alat hanya pemecah seri saat nilai sama,
+    # bukan penentu warna berdasarkan waktu alat ditambahkan.
+    daftar.sort(key=lambda entry: (-entry[1], entry[0]))
+    prioritas = set()
+    konsumsi_terpilih = 0.0
+    for nomor, nilai in daftar:
+        if konsumsi_terpilih >= ambang_kwh:
+            break
+        if nilai <= 0:
+            continue
+        prioritas.add(nomor)
+        konsumsi_terpilih += nilai
+    return prioritas
+
+def rata_rata_jam(jam_per_unit):
+    return sum(jam_per_unit) / len(jam_per_unit) if jam_per_unit else 0.0
+
+
+def format_jam_per_unit(jam, jumlah):
+    daftar = normalisasi_jam_per_unit(jam, jumlah)
+    return "; ".join(f"Unit {i}: {waktu:g} jam" for i, waktu in enumerate(daftar, 1))
+
+
+def input_jam_per_unit(jumlah, key_awal, jam_default):
+    """Simpan durasi semua unit, tetapi tampilkan maksimal 25 input per halaman.
+
+    Streamlit tidak perlu merender 26-100 widget sekaligus. Jam pada halaman
+    lain tetap tersimpan di session_state dan ikut dihitung dalam total kWh.
+    """
+    jumlah = max(1, int(jumlah))
+    penyimpanan = f"{key_awal}_data_jam_per_unit"
+    jam_tersimpan = st.session_state.get(penyimpanan, jam_default)
+    hasil = normalisasi_jam_per_unit(jam_tersimpan, jumlah)
+
+    st.markdown("**Jam penggunaan masing-masing unit per hari**")
+    st.caption(
+        f"Total {jumlah} unit. Tiap unit boleh menggunakan jam yang berbeda "
+        "(0–24 jam/hari)."
+    )
+
+    batas_per_halaman = 25
+    total_halaman = (jumlah + batas_per_halaman - 1) // batas_per_halaman
+    if total_halaman > 1:
+        halaman = st.selectbox(
+            "Kelompok input jam penggunaan",
+            options=list(range(total_halaman)),
+            format_func=lambda h: (
+                f"Unit {h * batas_per_halaman + 1}–"
+                f"{min((h + 1) * batas_per_halaman, jumlah)} "
+                f"(halaman {h + 1} dari {total_halaman})"
+            ),
+            key=f"{key_awal}_halaman_jam",
+        )
+        st.info(
+            "Input ditampilkan per 25 unit agar aplikasi tetap ringan. "
+            "Jam dari halaman lain tetap disimpan dan dihitung."
+        )
+    else:
+        halaman = 0
+
+    awal = halaman * batas_per_halaman
+    akhir = min(awal + batas_per_halaman, jumlah)
+    for awal_baris in range(awal, akhir, 3):
+        kolom = st.columns(3)
+        for offset, container in enumerate(kolom):
+            index = awal_baris + offset
+            if index >= akhir:
+                break
+            with container:
+                jam = st.number_input(
+                    f"Unit {index + 1} (jam/hari)",
+                    min_value=0.0,
+                    max_value=24.0,
+                    value=float(hasil[index]),
+                    step=0.5,
+                    key=f"{key_awal}_jam_{index + 1}",
+                )
+                hasil[index] = float(jam)
+
+    # Kunci data biasa, bukan key widget, sehingga tidak dihapus otomatis
+    # saat pengguna berpindah ke halaman unit lainnya.
+    st.session_state[penyimpanan] = list(hasil)
+    if total_halaman > 1:
+        st.caption(
+            f"Menampilkan unit {awal + 1}–{akhir} dari {jumlah}. "
+            f"Jumlah jam seluruh unit: {sum(hasil):g} jam/hari."
+        )
+    return hasil
 
 def kategori_ike(ike):
     if ike < 10:
@@ -322,13 +457,29 @@ def kategori_visual(ike):
     return "Sangat tidak hemat"
 
 def tambah_alat(item):
+    item = dict(item)
+    item.setdefault("_uid", uuid4().hex)
     st.session_state.alat_terpilih.append(item)
     st.session_state.hasil_perbandingan = None
+
 
 def get_selected_df():
     if not st.session_state.alat_terpilih:
         return pd.DataFrame()
-    return pd.DataFrame(st.session_state.alat_terpilih)
+    # Dukungan terhadap daftar lama yang dibuat sebelum pembaruan ini.
+    for item in st.session_state.alat_terpilih:
+        item.setdefault("_uid", uuid4().hex)
+        jam = normalisasi_jam_per_unit(
+            item.get("Jam per Unit", item.get("Jam/Hari", 0.0)),
+            item.get("Jumlah", 1),
+        )
+        item["Jam per Unit"] = jam
+        item["Jam/Hari"] = round(rata_rata_jam(jam), 2)
+    df = pd.DataFrame(st.session_state.alat_terpilih)
+    df["Rincian Jam/Unit"] = df.apply(
+        lambda r: format_jam_per_unit(r["Jam per Unit"], r["Jumlah"]), axis=1
+    )
+    return df
 
 
 def buat_pdf_ringkasan(df, luas_rumah, tarif, total_kwh, total_biaya, ike, kategori, saran):
@@ -402,19 +553,32 @@ def buat_pdf_ringkasan(df, luas_rumah, tarif, total_kwh, total_biaya, ike, kateg
     if df.empty:
         story.append(Paragraph("Belum ada alat yang ditambahkan.", normal_style))
     else:
-        alat_data = [["No", "Alat", "Kapasitas", "Watt", "Jumlah", "Jam/Hari", "kWh/Bulan"]]
+        # Setiap unit menjadi satu baris: tabel dapat berpindah halaman
+        # tanpa error jika satu alat berisi lebih dari 25/50/100 unit.
+        alat_data = [["No", "Alat", "Kapasitas", "Watt", "Unit", "Jam/Hari", "kWh/Bulan"]]
         for i, (_, row) in enumerate(df.iterrows(), start=1):
-            alat_data.append([
-                str(i),
-                Paragraph(str(row["Nama Alat"]), normal_style),
-                Paragraph(str(row["Kapasitas/Satuan"]), normal_style),
-                f"{row['Watt Dipakai']}",
-                f"{row['Jumlah']}",
-                f"{row['Jam/Hari']}",
-                f"{row['Konsumsi (kWh/Bulan)']}",
-            ])
+            jumlah_unit = int(row["Jumlah"])
+            jam_unit = normalisasi_jam_per_unit(row["Jam per Unit"], jumlah_unit)
+            for no_unit, jam in enumerate(jam_unit, start=1):
+                konsumsi_unit = (
+                    float(row["Watt Dipakai"]) * float(row["Faktor Aktif"])
+                    * float(jam) * float(row["Hari/Bulan"]) / 1000
+                )
+                alat_data.append([
+                    str(i),
+                    Paragraph(str(row["Nama Alat"]), normal_style),
+                    Paragraph(str(row["Kapasitas/Satuan"]), normal_style),
+                    f"{float(row['Watt Dipakai']):g}",
+                    f"{no_unit}/{jumlah_unit}",
+                    f"{jam:g}",
+                    f"{konsumsi_unit:.2f}",
+                ])
 
-        alat_table = Table(alat_data, colWidths=[0.8*cm, 4.0*cm, 3.0*cm, 1.8*cm, 1.6*cm, 2.0*cm, 2.4*cm])
+        alat_table = Table(
+            alat_data,
+            colWidths=[0.8*cm, 3.5*cm, 3.5*cm, 1.7*cm, 1.5*cm, 2.3*cm, 2.5*cm],
+            repeatRows=1,
+        )
         alat_table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#26903C")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -488,7 +652,7 @@ st.markdown("""
 <div class="hero">
     <div class="hero-title"> Simulasi Penggunaan Listrik Rumah Tangga</div>
     <div class="hero-subtitle">
-        Pilih beberapa alat listrik yang digunakan di rumah, masukkan jumlah dan lama pemakaian,
+        Pilih beberapa alat listrik yang digunakan di rumah, masukkan jumlah unit dan jam pemakaian tiap unit,
         lalu sistem akan menjumlahkan seluruh konsumsi alat untuk menghitung total kWh, estimasi biaya,
         kategori hemat/tidak hemat, dan saran penghematan. Perhitungan kategori menggunakan dasar IKE
         yang dijelaskan pada bagian petunjuk simulasi.
@@ -515,7 +679,7 @@ with st.expander("Cara kerja dan formulasi simulasi", expanded=False):
     )
 
     st.markdown("#### 1. Konsumsi energi listrik tiap alat")
-    st.latex(r"E_i = \frac{P_i \times F_i \times N_i \times t_i \times d_i}{1000}")
+    st.latex(r"E_i = \frac{P_i \times F_i \times d_i \times \sum_{j=1}^{N_i} t_{ij}}{1000}")
     st.markdown(
         """
         <div class="note-box">
@@ -524,7 +688,8 @@ with st.expander("Cara kerja dan formulasi simulasi", expanded=False):
             <b>P<sub>i</sub></b> = daya alat listrik ke-i (Watt)<br>
             <b>F<sub>i</sub></b> = faktor aktif alat<br>
             <b>N<sub>i</sub></b> = jumlah unit alat<br>
-            <b>t<sub>i</sub></b> = lama penggunaan alat per hari (jam/hari)<br>
+            <b>t<sub>ij</sub></b> = lama penggunaan unit ke-j dari alat ke-i per hari (jam/hari)<br>
+            <b>Σ</b> = penjumlahan jam penggunaan seluruh unit alat tersebut<br>
             <b>d<sub>i</sub></b> = jumlah hari penggunaan dalam satu bulan (hari/bulan)<br>
             <b>1000</b> = faktor konversi dari Wh ke kWh
         </div>
@@ -580,8 +745,8 @@ with st.expander("Cara kerja dan formulasi simulasi", expanded=False):
         <div class="soft-box">
             Dasar perhitungan dalam simulasi ini menggunakan konsep daya dan konsumsi energi listrik.
             Total daya nominal diperoleh dari penjumlahan daya setiap peralatan berdasarkan jumlah unitnya.
-            Konsumsi energi listrik dihitung berdasarkan daya, jumlah peralatan, faktor aktif, lama penggunaan
-            harian, dan jumlah hari pemakaian, kemudian dikonversi dari Wh menjadi kWh. Perhitungan
+            Konsumsi energi listrik dihitung dengan menjumlahkan lama penggunaan masing-masing unit alat,
+            lalu memperhitungkan daya, faktor aktif, dan jumlah hari pemakaian; hasilnya dikonversi dari Wh ke kWh. Perhitungan
             Intensitas Konsumsi Energi (IKE) dilakukan dengan membandingkan konsumsi energi listrik bulanan
             terhadap luas rumah, sedangkan estimasi biaya dihitung berdasarkan konsumsi energi dan tarif
             listrik yang digunakan sesuai golongan pelanggan.
@@ -602,6 +767,56 @@ with st.expander("Cara kerja dan formulasi simulasi", expanded=False):
         """,
         unsafe_allow_html=True
     )
+
+    # CATATAN KETERBATASAN DAN REFERENSI
+    # Teks ini bersifat statis: tautan dapat dibuka untuk pemeriksaan mandiri,
+    # tetapi aplikasi tidak memantau perubahan peraturan atau tarif secara otomatis.
+    st.markdown(
+        """
+        <div class="info-box" role="note">
+            <strong>Catatan Penggunaan dan Pembaruan Informasi</strong><br>
+            Simulasi ini merupakan media edukasi yang menggunakan konsep perhitungan
+            energi listrik, referensi peraturan yang digunakan dalam penelitian,
+            serta kriteria penilaian penelitian. Data tarif dan referensi yang
+            digunakan aplikasi <strong>tidak diperbarui secara otomatis</strong>
+            ketika ada perubahan kebijakan, tarif, atau peraturan. Hasil perhitungan
+            bersifat estimasi, bukan tagihan resmi PLN maupun hasil audit energi.
+            Periksa sumber resmi di bawah ini untuk mengetahui informasi terbaru.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # Gunakan toggle, bukan expander di dalam expander (Streamlit tidak mendukung nesting expander).
+    tampilkan_rujukan = st.toggle(
+        "Tampilkan referensi peraturan dan informasi tarif resmi",
+        value=False,
+        key="tampilkan_referensi_resmi_simulasi",
+    )
+    if tampilkan_rujukan:
+        st.markdown(
+            """\
+Tautan berikut merupakan **referensi yang digunakan dalam penelitian**
+dan sumber informasi tarif. Periksa apakah terdapat perubahan,
+pencabutan, atau aturan pengganti pada situs resminya.
+
+- **Konservasi energi:** [Permen ESDM Nomor 3 Tahun 2025](https://peraturan.bpk.go.id/Details/317655/permen-esdm-no-3-tahun-2025) — konservasi energi oleh pemerintah dan pemerintah daerah.
+- **Manajemen energi:** [Permen ESDM Nomor 8 Tahun 2025](https://jdih.esdm.go.id/dokumen/view?id=2558).
+- **Kinerja bangunan hijau:** [Permen PUPR Nomor 21 Tahun 2021](https://peraturan.bpk.go.id/Details/217002/permen-pupr-no-21-tahun-2021).
+- **Dasar tarif tenaga listrik:** [Permen ESDM Nomor 7 Tahun 2024](https://jdih.esdm.go.id/dokumen/view?id=2456).
+- **Informasi penyesuaian tarif:** [Halaman resmi PLN](https://www.pln.co.id/pelanggan-id/tarif-tenaga-listrik-id/penyesuaian-tarif-id).
+
+**Tips edukasi:** Bandingkan golongan dan tarif pada aplikasi dengan
+informasi resmi yang berlaku untuk pelanggan Anda. Jika berbeda,
+sesuaikan kolom **Tarif yang dipakai (Rp/kWh)** sebelum menghitung.
+"""
+        )
+        st.caption(
+            "Tautan menyediakan akses untuk pemeriksaan mandiri; membuka tautan "
+            "tidak mengubah database, rumus, ataupun nilai tarif aplikasi secara otomatis. "
+            "Batas IKE 10 kWh/m²/bulan adalah kriteria dalam penelitian, "
+            "bukan batas resmi yang ditetapkan oleh keempat peraturan tersebut."
+        )
 
 # =========================================================
 # DATA RUMAH
@@ -775,10 +990,12 @@ with tab1:
 
     faktor_aktif = safe_float(row["Faktor Aktif Saran"], 1)
     jam_default = min(max(safe_float(row["Jam Default/Hari"], 2), 0), 24)
-    jam = st.slider("Jam penggunaan per hari", min_value=0.0, max_value=24.0, value=float(jam_default), step=0.5)
+    jam_per_unit = input_jam_per_unit(
+        int(jumlah), f"database_{row.name}", jam_default
+    )
 
     watt_pakai = pilih_watt(row, mode_watt, watt_custom)
-    kwh_preview = hitung_kwh(watt_pakai, faktor_aktif, jumlah, jam, hari)
+    kwh_preview = hitung_kwh(watt_pakai, faktor_aktif, jumlah, jam_per_unit, hari)
 
     st.markdown(
         f"""
@@ -805,7 +1022,8 @@ with tab1:
             "Watt Dipakai": round(watt_pakai, 2),
             "Faktor Aktif": round(faktor_aktif, 3),
             "Jumlah": int(jumlah),
-            "Jam/Hari": float(jam),
+            "Jam per Unit": list(jam_per_unit),
+            "Jam/Hari": round(rata_rata_jam(jam_per_unit), 2),
             "Hari/Bulan": int(hari),
             "Konsumsi (kWh/Bulan)": round(kwh_preview, 2),
             "Keterangan": row["Keterangan Untuk Simulasi"],
@@ -822,15 +1040,15 @@ with tab2:
     with m3:
         manual_kelompok = st.selectbox("Kategori alat manual", ["Alat tambahan/manual"] + sorted(df_alat["Kelompok"].dropna().unique().tolist()))
 
-    m4, m5, m6, m7 = st.columns(4)
+    m4, m5, m7 = st.columns(3)
     with m4:
         manual_watt = st.number_input("Daya sesuai label alat (watt)", min_value=1.0, max_value=10000.0, value=100.0, step=1.0)
     with m5:
         manual_jumlah = st.number_input("Jumlah unit manual", min_value=1, max_value=100, value=1, step=1)
-    with m6:
-        manual_jam = st.slider("Jam penggunaan manual per hari", min_value=0.0, max_value=24.0, value=1.0, step=0.5)
     with m7:
         manual_hari = st.number_input("Hari penggunaan manual/bulan", min_value=1, max_value=31, value=30, step=1)
+
+    manual_jam_per_unit = input_jam_per_unit(int(manual_jumlah), "manual", 1.0)
 
     manual_faktor = st.slider(
         "Faktor aktif manual",
@@ -841,7 +1059,7 @@ with tab2:
         help="Gunakan 1.0 jika alat bekerja terus saat menyala. Untuk alat kompresor/otomatis, nilainya bisa lebih kecil."
     )
 
-    manual_kwh = hitung_kwh(manual_watt, manual_faktor, manual_jumlah, manual_jam, manual_hari)
+    manual_kwh = hitung_kwh(manual_watt, manual_faktor, manual_jumlah, manual_jam_per_unit, manual_hari)
     st.caption(f"Pratinjau konsumsi alat manual: {manual_kwh:.2f} kWh/bulan")
 
     if st.button("+ Tambahkan alat manual ke daftar rumah", use_container_width=True):
@@ -857,7 +1075,8 @@ with tab2:
                 "Watt Dipakai": round(manual_watt, 2),
                 "Faktor Aktif": round(manual_faktor, 3),
                 "Jumlah": int(manual_jumlah),
-                "Jam/Hari": float(manual_jam),
+                "Jam per Unit": list(manual_jam_per_unit),
+                "Jam/Hari": round(rata_rata_jam(manual_jam_per_unit), 2),
                 "Hari/Bulan": int(manual_hari),
                 "Konsumsi (kWh/Bulan)": round(manual_kwh, 2),
                 "Keterangan": "Alat ditambahkan manual oleh pengguna.",
@@ -891,13 +1110,13 @@ if df_selected.empty:
     st.warning("Belum ada alat yang ditambahkan. Tambahkan beberapa alat rumah tangga terlebih dahulu.")
 else:
     st.caption(
-        "Nilai watt, jumlah unit, jam penggunaan, dan hari penggunaan dapat disesuaikan langsung pada tabel. "
-        "Tekan “Terapkan Perubahan Daftar” agar konsumsi setiap alat dihitung ulang."
+        "Ubah watt dan hari pemakaian melalui tabel. Jumlah unit serta jam tiap unit "
+        "diatur pada bagian di bawah tabel. Tekan 'Terapkan Perubahan Daftar' untuk menghitung ulang."
     )
 
     kolom_editor = [
         "Kelompok", "Nama Alat", "Kapasitas/Satuan", "Watt Dipakai", "Faktor Aktif",
-        "Jumlah", "Jam/Hari", "Hari/Bulan", "Konsumsi (kWh/Bulan)"
+        "Jumlah", "Rincian Jam/Unit", "Hari/Bulan", "Konsumsi (kWh/Bulan)"
     ]
 
     df_editor = st.data_editor(
@@ -905,68 +1124,63 @@ else:
         use_container_width=True,
         hide_index=True,
         disabled=[
-            "Kelompok", "Nama Alat", "Kapasitas/Satuan",
-            "Faktor Aktif", "Konsumsi (kWh/Bulan)"
+            "Kelompok", "Nama Alat", "Kapasitas/Satuan", "Faktor Aktif",
+            "Jumlah", "Rincian Jam/Unit", "Konsumsi (kWh/Bulan)"
         ],
         column_config={
             "Watt Dipakai": st.column_config.NumberColumn(
-                "Watt Dipakai",
-                min_value=1.0,
-                max_value=10000.0,
-                step=1.0,
-                format="%.2f"
+                "Watt Dipakai", min_value=1.0, max_value=10000.0, step=1.0, format="%.2f"
             ),
-            "Jumlah": st.column_config.NumberColumn(
-                "Jumlah",
-                min_value=1,
-                max_value=100,
-                step=1
-            ),
-            "Jam/Hari": st.column_config.NumberColumn(
-                "Jam/Hari",
-                min_value=0.0,
-                max_value=24.0,
-                step=0.5,
-                format="%.1f"
-            ),
+            "Jumlah": st.column_config.NumberColumn("Jumlah Unit"),
+            "Rincian Jam/Unit": st.column_config.TextColumn("Jam tiap unit (jam/hari)"),
             "Hari/Bulan": st.column_config.NumberColumn(
-                "Hari/Bulan",
-                min_value=1,
-                max_value=31,
-                step=1
+                "Hari/Bulan", min_value=1, max_value=31, step=1
             ),
             "Konsumsi (kWh/Bulan)": st.column_config.NumberColumn(
-                "Konsumsi (kWh/Bulan)",
-                format="%.2f"
+                "Konsumsi (kWh/Bulan)", format="%.2f"
             ),
         },
         key="editor_daftar_alat"
     )
 
+    pengaturan_unit = []
+    with st.expander("Ubah jumlah unit dan jam masing-masing unit", expanded=True):
+        for i, item in enumerate(st.session_state.alat_terpilih):
+            uid = item["_uid"]
+            st.markdown(f"**{i + 1}. {item['Nama Alat']} — {item['Kapasitas/Satuan']}**")
+            jumlah_baru = st.number_input(
+                f"Jumlah unit alat {i + 1}",
+                min_value=1,
+                max_value=100,
+                value=int(item["Jumlah"]),
+                step=1,
+                key=f"edit_jumlah_{uid}",
+            )
+            jam_baru = input_jam_per_unit(
+                int(jumlah_baru),
+                f"edit_{uid}",
+                item.get("Jam per Unit", item.get("Jam/Hari", 0.0)),
+            )
+            pengaturan_unit.append((int(jumlah_baru), jam_baru))
+            if i < len(st.session_state.alat_terpilih) - 1:
+                st.divider()
+
     if st.button("Terapkan Perubahan Daftar", use_container_width=True, type="primary"):
         daftar_baru = []
         for i, edited_row in df_editor.iterrows():
             item_asli = dict(st.session_state.alat_terpilih[i])
-
+            jumlah_baru, jam_baru = pengaturan_unit[i]
             watt_baru = max(1.0, safe_float(edited_row["Watt Dipakai"], 1.0))
-            jumlah_baru = max(1, int(safe_float(edited_row["Jumlah"], 1)))
-            jam_baru = min(24.0, max(0.0, safe_float(edited_row["Jam/Hari"], 0.0)))
             hari_baru = min(31, max(1, int(safe_float(edited_row["Hari/Bulan"], 1))))
             faktor_baru = safe_float(item_asli.get("Faktor Aktif", 1.0), 1.0)
 
             item_asli["Watt Dipakai"] = round(watt_baru, 2)
             item_asli["Jumlah"] = jumlah_baru
-            item_asli["Jam/Hari"] = jam_baru
+            item_asli["Jam per Unit"] = list(jam_baru)
+            item_asli["Jam/Hari"] = round(rata_rata_jam(jam_baru), 2)
             item_asli["Hari/Bulan"] = hari_baru
             item_asli["Konsumsi (kWh/Bulan)"] = round(
-                hitung_kwh(
-                    watt_baru,
-                    faktor_baru,
-                    jumlah_baru,
-                    jam_baru,
-                    hari_baru
-                ),
-                2
+                hitung_kwh(watt_baru, faktor_baru, jumlah_baru, jam_baru, hari_baru), 2
             )
             daftar_baru.append(item_asli)
 
@@ -1236,7 +1450,7 @@ st.markdown('</div>', unsafe_allow_html=True)
 # =========================================================
 st.markdown('<div class="section">', unsafe_allow_html=True)
 st.markdown('<div class="section-title">6. Visualisasi IKE dan Alat Paling Boros</div>', unsafe_allow_html=True)
-st.markdown('<div class="section-caption">Gauge menunjukkan posisi IKE, sedangkan grafik batang menunjukkan alat yang paling besar kontribusinya.</div>', unsafe_allow_html=True)
+st.markdown('<div class="section-caption">Gauge menunjukkan IKE keseluruhan rumah. Pada grafik per unit, batang merah menandai kelompok alat prioritas yang kontribusinya mencapai batas IKE, sedangkan batang biru menunjukkan alat lainnya. Penanda wajik menunjukkan nilai konsumsi setiap unit sesuai input.</div>', unsafe_allow_html=True)
 
 g1, g2 = st.columns([1, 1])
 
@@ -1279,26 +1493,183 @@ with g2:
     if df_selected.empty:
         st.info("Grafik akan tampil setelah alat ditambahkan.")
     else:
-        chart_df = df_selected.sort_values("Konsumsi (kWh/Bulan)", ascending=True).tail(10)
-        label_y = chart_df["Nama Alat"] + " — " + chart_df["Kapasitas/Satuan"].astype(str)
-        fig_bar = go.Figure(go.Bar(
-            x=chart_df["Konsumsi (kWh/Bulan)"],
-            y=label_y,
+        # Identifikasi kelompok alat prioritas dengan perhitungan total kWh,
+        # tanpa mengikuti urutan penambahan. Contoh: Soundbar 72 kWh dan
+        # kelompok AC 504 kWh pada rumah 14 m² => AC merah, Soundbar biru.
+        kelompok_prioritas = identifikasi_kelompok_prioritas_ike(
+            df_selected, luas_rumah, batas_ike=10.0
+        )
+
+        # Setiap unit divisualisasikan sebagai batang tersendiri, bukan
+        # satu batang gabungan untuk semua unit dari jenis alat yang sama.
+        # Nilainya mengikuti watt, faktor aktif, jam masing-masing unit,
+        # dan hari pemakaian yang telah tersimpan di daftar alat.
+        grafik_unit = []
+        for nomor_alat, (_, alat) in enumerate(df_selected.iterrows(), start=1):
+            jumlah_unit = int(alat["Jumlah"])
+            jam_per_unit = normalisasi_jam_per_unit(alat["Jam per Unit"], jumlah_unit)
+            for nomor_unit, jam_unit in enumerate(jam_per_unit, start=1):
+                konsumsi_unit = (
+                    float(alat["Watt Dipakai"])
+                    * float(alat["Faktor Aktif"])
+                    * jam_unit
+                    * float(alat["Hari/Bulan"])
+                    / 1000
+                )
+                grafik_unit.append({
+                    "Label": f"{nomor_alat}. {alat['Nama Alat']} — Unit {nomor_unit}",
+                    "Nomor Alat": nomor_alat,
+                    "Nama Alat": str(alat["Nama Alat"]),
+                    "Kapasitas": str(alat["Kapasitas/Satuan"]),
+                    "Unit": nomor_unit,
+                    "Watt": float(alat["Watt Dipakai"]),
+                    "Jam": float(jam_unit),
+                    "Hari": int(alat["Hari/Bulan"]),
+                    "Konsumsi": konsumsi_unit,
+                })
+
+        chart_df = pd.DataFrame(grafik_unit)
+        # Bagi visualisasi menjadi halaman agar 26–100 unit tidak membuat
+        # grafik ribuan piksel. Semua unit tetap masuk dalam perhitungan.
+        batas_grafik = 25
+        jumlah_batang = len(chart_df)
+        halaman_grafik = (jumlah_batang + batas_grafik - 1) // batas_grafik
+        if halaman_grafik > 1:
+            halaman_pilih = st.selectbox(
+                "Pilih kelompok unit pada grafik",
+                options=list(range(halaman_grafik)),
+                format_func=lambda h: (
+                    f"Unit ke-{h * batas_grafik + 1}–"
+                    f"{min((h + 1) * batas_grafik, jumlah_batang)} "
+                    f"dari {jumlah_batang} (halaman {h + 1}/{halaman_grafik})"
+                ),
+                key="halaman_grafik_konsumsi_unit",
+            )
+            start_grafik = halaman_pilih * batas_grafik
+            chart_df = chart_df.iloc[start_grafik:start_grafik + batas_grafik].copy()
+            st.caption(
+                "Grafik ditampilkan per 25 unit untuk menjaga keterbacaan. "
+                "Seluruh unit tetap dihitung dalam total konsumsi dan IKE."
+            )
+        # Urut berdasarkan alat yang dimasukkan, lalu unitnya. Reverse
+        # agar alat pertama tampil di baris paling atas pada Plotly.
+        chart_df = chart_df.iloc[::-1].reset_index(drop=True)
+        rincian_hover = chart_df[["Nama Alat", "Kapasitas", "Unit", "Watt", "Jam", "Hari"]].values
+
+        # Setiap unit pada satu entri alat mendapat warna yang sama.
+        # Merah = kelompok prioritas konsumsi penyumbang ambang IKE,
+        # biru = kelompok lainnya. Bukan cap alat 'hemat' secara individual.
+        warna_batang = [
+            "#E13A2D" if int(nomor) in kelompok_prioritas else "#2D7DCE"
+            for nomor in chart_df["Nomor Alat"]
+        ]
+
+        fig_bar = go.Figure()
+        fig_bar.add_trace(go.Bar(
+            x=chart_df["Konsumsi"],
+            y=chart_df["Label"],
             orientation="h",
-            text=chart_df["Konsumsi (kWh/Bulan)"].map(lambda x: f"{x:.1f} kWh"),
-            textposition="auto",
-            marker_color="#2D7DCE"
+            marker_color=warna_batang,
+            text=chart_df["Konsumsi"].map(lambda x: f"{x:.2f} kWh"),
+            textposition="outside",
+            cliponaxis=False,
+            customdata=rincian_hover,
+            hovertemplate=(
+                "<b>%{customdata[0]} — Unit %{customdata[2]}</b><br>"
+                "Kapasitas: %{customdata[1]}<br>"
+                "Daya: %{customdata[3]:.1f} W<br>"
+                "Jam penggunaan: %{customdata[4]:g} jam/hari<br>"
+                "Hari penggunaan: %{customdata[5]} hari/bulan<br>"
+                "Konsumsi: %{x:.2f} kWh/bulan<extra></extra>"
+            ),
+            name="Konsumsi per unit",
         ))
+        # Penanda merah ditempatkan tepat pada ujung setiap batang.
+        # Ketika pengguna mengganti jam/watt/hari/jumlah unit dan
+        # menerapkan perubahan, batang serta tanda akan ikut berubah.
+        fig_bar.add_trace(go.Scatter(
+            x=chart_df["Konsumsi"],
+            y=chart_df["Label"],
+            mode="markers",
+            marker=dict(color="#D83131", size=10, symbol="diamond",
+                        line=dict(color="#FFFFFF", width=1)),
+            customdata=rincian_hover,
+            hovertemplate=(
+                "<b>Penanda konsumsi aktual simulasi</b><br>"
+                "%{customdata[0]} — Unit %{customdata[2]}<br>"
+                "Jam: %{customdata[4]:g} jam/hari<br>"
+                "Konsumsi: %{x:.2f} kWh/bulan<extra></extra>"
+            ),
+            name="Penanda input",
+        ))
+
+        konsumsi_maks = float(chart_df["Konsumsi"].max())
         fig_bar.update_layout(
-            height=370,
-            title="10 Alat dengan Konsumsi Terbesar",
-            xaxis_title="kWh/bulan",
+            height=max(370, 48 * len(chart_df) + 130),
+            title="Konsumsi Listrik per Unit Alat",
+            xaxis_title="Konsumsi energi (kWh/bulan)",
             yaxis_title="",
-            margin=dict(l=10, r=10, t=55, b=10),
+            xaxis=dict(range=[0, max(1.0, konsumsi_maks * 1.33)],
+                       zeroline=True, gridcolor="#E2E9E1"),
+            yaxis=dict(automargin=True),
+            margin=dict(l=10, r=20, t=60, b=45),
             paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="#FFFFFF"
+            plot_bgcolor="#FFFFFF",
+            showlegend=False,
+            hovermode="closest",
         )
         st.plotly_chart(fig_bar, use_container_width=True)
+        st.caption(
+            "Biru = alat lainnya; merah = kelompok alat prioritas berdasarkan "
+            "kontribusi konsumsi terhadap batas IKE. Wajik merah = posisi "
+            "nilai kWh tiap unit (bukan kategori). Warna dihitung dari "
+            "konsumsi bulanan, bukan urutan alat ditambahkan. "
+            "Kategori HEMAT/TIDAK HEMAT tetap berdasarkan total IKE rumah."
+        )
+
+        with st.expander("Mengapa warna tiap alat bisa berbeda?", expanded=False):
+            st.write(
+                "Warna digunakan sebagai petunjuk prioritas penghematan, "
+                "**bukan** penilaian bahwa suatu alat pasti hemat atau boros. "
+                "Ketika total IKE masih di bawah 10, semua batang berwarna "
+                "biru. Jika total IKE mencapai atau melebihi 10, sistem "
+                "mengurutkan kelompok alat dari konsumsi bulanan terbesar, "
+                "kemudian menandai merah kelompok utama yang secara "
+                "kumulatif mencapai batas konsumsi (10 × luas rumah). "
+                "Kelompok lain tetap biru."
+            )
+            batas_konsumsi = 10.0 * float(luas_rumah)
+            st.caption(
+                f"Batas konsumsi untuk kategori penelitian: "
+                f"10 × {luas_rumah:.2f} m² = "
+                f"{batas_konsumsi:.2f} kWh/bulan. "
+                "Batas ini merupakan kriteria penelitian, bukan "
+                "klasifikasi resmi untuk setiap alat listrik."
+            )
+            tabel_prioritas = []
+            for nomor, (_, alat) in enumerate(df_selected.iterrows(), start=1):
+                tabel_prioritas.append({
+                    "Alat": f"{nomor}. {alat['Nama Alat']}",
+                    "Jumlah unit": int(alat["Jumlah"]),
+                    "Konsumsi kelompok (kWh/bulan)": round(
+                        float(alat["Konsumsi (kWh/Bulan)"]), 2
+                    ),
+                    "Keterangan warna": (
+                        "Merah — prioritas evaluasi"
+                        if nomor in kelompok_prioritas
+                        else "Biru — alat lainnya"
+                    ),
+                })
+            st.dataframe(
+                pd.DataFrame(tabel_prioritas),
+                use_container_width=True,
+                hide_index=True,
+            )
+            st.caption(
+                "Jika jumlah, jam, watt, hari penggunaan, atau daftar alat "
+                "diubah, warna dihitung ulang mengikuti hasil simulasi. "
+                "Alat berwarna biru tetap menggunakan energi listrik."
+            )
 
 st.markdown('</div>', unsafe_allow_html=True)
 
@@ -1342,7 +1713,7 @@ else:
         summary.append(
             f"- {row['Nama Alat']} ({row['Kapasitas/Satuan']}) | "
             f"{row['Watt Dipakai']} W | faktor aktif {row['Faktor Aktif']} | "
-            f"{row['Jumlah']} unit | {row['Jam/Hari']} jam/hari | "
+            f"{row['Jumlah']} unit | {format_jam_per_unit(row['Jam per Unit'], row['Jumlah'])} | "
             f"{row['Hari/Bulan']} hari/bulan | {row['Konsumsi (kWh/Bulan)']} kWh/bulan"
         )
 
